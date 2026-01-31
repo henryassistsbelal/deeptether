@@ -1,0 +1,27 @@
+{
+  "projectId": "your-project-id",
+  "studio": {
+    "apiUrl": "https://your-project-id.supabase.co",
+    "studioUrl": "https://your-project-id.supabase.co"
+  },
+  "auth": {
+    "autoRefresh": true,
+    "detectSessionInUrl": true,
+    "persistSession": true,
+    "storageKey": "deeptether-auth"
+  },
+  "graphql": {
+    "introspectionPath": "/graphql/v1",
+    "graphQLPath": "/graphql/v1"
+  },
+  "db": {
+    "schema": "public",
+    "tables": {}
+  },
+  "rest": {
+    "reqHeaders": {}
+  },
+  "realtime": {
+    "subscribe": true
+  }
+}
