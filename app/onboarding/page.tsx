@@ -14,7 +14,7 @@ export default function OnboardingPage() {
   const [input, setInput] = useState('')
   const [loading, setLoading] = useState(false)
   const [step, setStep] = useState(0)
-  const [conversationId, setConversationId] = useState<string | null>(null)
+  const [isComplete, setIsComplete] = useState(false)
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const router = useRouter()
   const supabase = createClient()
@@ -37,7 +37,7 @@ Let's start with some basics. What's your idea of a perfect Sunday?`,
   }, [messages])
 
   const handleSend = async () => {
-    if (!input.trim() || loading) return
+    if (!input.trim() || loading || isComplete) return
 
     const userMessage = { role: 'user' as const, content: input.trim() }
     setMessages(prev => [...prev, userMessage])
@@ -45,27 +45,30 @@ Let's start with some basics. What's your idea of a perfect Sunday?`,
     setLoading(true)
 
     try {
-      // TODO: Call OpenAI API for AI conversation
-      // For now, simulate a response
-      await new Promise(resolve => setTimeout(resolve, 1000))
+      const response = await fetch('/api/onboarding', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          messages: [...messages, userMessage],
+          step,
+          userId: (await supabase.auth.getUser()).data.user?.id,
+        }),
+      })
 
-      const responses = [
-        "That's interesting! Tell me more about what draws you to that.",
-        "I see. How important is this to you in a relationship?",
-        "What about your ideal partner — what would they be like?",
-        "Let's dive a bit deeper. What are some things you've always wanted to try but never have?",
-        "Thank you for sharing that. One more question: What does intimacy mean to you?",
-      ]
+      const data = await response.json()
 
-      const aiResponse = {
-        role: 'assistant' as const,
-        content: responses[Math.min(step, responses.length - 1)],
+      if (data.message) {
+        setMessages(prev => [...prev, { role: 'assistant', content: data.message }])
+        setStep(data.nextStep)
+        setIsComplete(data.isComplete)
       }
-
-      setMessages(prev => [...prev, aiResponse])
-      setStep(prev => prev + 1)
     } catch (error) {
       console.error('Error getting AI response:', error)
+      // Fallback response
+      setMessages(prev => [
+        ...prev,
+        { role: 'assistant', content: 'Tell me more about that...' },
+      ])
     } finally {
       setLoading(false)
     }
@@ -75,23 +78,68 @@ Let's start with some basics. What's your idea of a perfect Sunday?`,
     setLoading(true)
 
     try {
-      // TODO: Synthesize conversation into preferences
-      // For now, just mark onboarding as complete
+      // Synthesize conversation into preferences
+      const response = await fetch('/api/onboarding/synthesize', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          conversation: messages,
+          userId: (await supabase.auth.getUser()).data.user?.id,
+        }),
+      })
 
+      const synthesized = await response.json()
+
+      // Save preferences to database
       const { data: { user } } = await supabase.auth.getUser()
       if (user) {
+        // Update profile
         await supabase
           .from('profiles')
           .update({
             onboarding_completed: true,
             onboarding_step: step,
+            preference_vector: synthesized.preferences,
+            interest_vector: synthesized.vector_data,
           })
           .eq('id', user.id)
 
-        router.push('/matches')
+        // Store structured preferences
+        if (synthesized.preferences) {
+          const preferenceTypes = ['lifestyle', 'values', 'interests', 'relationship_goals']
+          
+          for (const type of preferenceTypes) {
+            const prefs = synthesized.preferences[type]
+            if (prefs) {
+              if (Array.isArray(prefs)) {
+                for (const item of prefs) {
+                  await supabase.from('user_preferences').upsert({
+                    user_id: user.id,
+                    preference_type: type,
+                    preference_key: item,
+                    preference_value: { value: item },
+                  })
+                }
+              } else if (typeof prefs === 'object') {
+                for (const [key, value] of Object.entries(prefs as object)) {
+                  await supabase.from('user_preferences').upsert({
+                    user_id: user.id,
+                    preference_type: type,
+                    preference_key: key,
+                    preference_value: { value },
+                  })
+                }
+              }
+            }
+          }
+        }
       }
+
+      router.push('/matches')
     } catch (error) {
       console.error('Error completing onboarding:', error)
+      // Still redirect to matches even if saving fails
+      router.push('/matches')
     } finally {
       setLoading(false)
     }
@@ -116,12 +164,12 @@ Let's start with some basics. What's your idea of a perfect Sunday?`,
           <div className="flex items-center gap-2 text-sm text-gray-600 mb-2">
             <span>Getting to know you</span>
             <span>•</span>
-            <span>{step < 5 ? `Question ${step + 1} of 5` : 'Almost done'}</span>
+            <span>{isComplete ? 'Final step' : `Question ${step + 1}`}</span>
           </div>
           <div className="h-2 bg-gray-200 rounded-full overflow-hidden">
             <div
               className="h-full bg-purple-600 transition-all duration-300"
-              style={{ width: `${(step / 5) * 100}%` }}
+              style={{ width: `${Math.min((step / 5) * 100, 100)}%` }}
             />
           </div>
         </div>
@@ -168,11 +216,11 @@ Let's start with some basics. What's your idea of a perfect Sunday?`,
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && handleSend()}
-              placeholder="Type your answer here..."
+              placeholder={isComplete ? "Ready to see your matches!" : "Type your answer here..."}
               className="flex-1 px-6 py-4 border border-gray-300 rounded-full focus:ring-purple-500 focus:border-purple-500"
-              disabled={loading}
+              disabled={loading || isComplete}
             />
-            {step < 4 ? (
+            {!isComplete ? (
               <button
                 onClick={handleSend}
                 disabled={!input.trim() || loading}
@@ -186,7 +234,7 @@ Let's start with some basics. What's your idea of a perfect Sunday?`,
                 disabled={loading}
                 className="px-8 py-4 bg-green-600 text-white rounded-full font-semibold hover:bg-green-700 transition-colors"
               >
-                Complete
+                {loading ? 'Completing...' : 'See Matches!'}
               </button>
             )}
           </div>
